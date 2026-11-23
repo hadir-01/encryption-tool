@@ -1,78 +1,59 @@
-# lockbox
+# encryption-tool
 
-A small command-line tool that encrypts a file with a passphrase. Built for Linux, short enough to read in one sitting.
+Command line tool for encrypting files on Linux. You give it a file and a passphrase, it gives you an encrypted `.lbx` file. The command is called `lockbox`.
 
-- **AES-256-GCM** for encryption and integrity, in 64 KiB chunks, so large files never need to fit in memory
-- **scrypt** turns your passphrase into the key (memory-hard, slows down guessing)
-- **Tamper-evident**: a wrong passphrase, a changed byte, reordered chunks or a file cut short all fail with a clear error
-- **No half-written output**: results go to a private temp file and are renamed only after everything checks out
-- **No passphrase on the command line**, so it never shows up in `ps` or shell history
+It uses AES-256-GCM, and the key comes from your passphrase through scrypt. Big files are fine because it works in 64 KB pieces.
 
 ## Install
 
-Needs Python 3.9+ and the [`cryptography`](https://pypi.org/project/cryptography/) package.
+Needs Python 3.9+ and the `cryptography` package.
 
-```bash
-git clone https://github.com/hadir-01/encryption-tool.git
-cd encryption-tool
-python3 -m venv .venv && . .venv/bin/activate
+```
+python3 -m venv .venv
+. .venv/bin/activate
 pip install .
 ```
 
 ## Use
 
-```bash
-# Encrypt: creates report.pdf.lbx (asks for a passphrase twice)
-lockbox encrypt report.pdf
+```
+lockbox encrypt report.pdf        # makes report.pdf.lbx
+lockbox decrypt report.pdf.lbx    # makes report.pdf
 
-# Decrypt: creates report.pdf
-lockbox decrypt report.pdf.lbx
-
-# Choose the output name, or overwrite an existing file
-lockbox encrypt notes.txt -o vault/notes.enc
-lockbox decrypt vault/notes.enc -o notes.txt --force
+lockbox encrypt notes.txt -o notes.enc
+lockbox decrypt notes.enc -o notes.txt --force
 ```
 
-For scripts, give the passphrase through a file or an environment variable instead of typing it:
+It asks for the passphrase (twice when encrypting). For scripts you can use a file or an environment variable:
 
-```bash
-lockbox encrypt data.db --passphrase-file ~/.secrets/lockbox.pass
-LOCKBOX_PASSPHRASE='...' lockbox decrypt data.db.lbx
+```
+lockbox encrypt data.db --passphrase-file ~/pass.txt
+LOCKBOX_PASSPHRASE=... lockbox decrypt data.db.lbx
 ```
 
-Your original file is never deleted or changed. Remove it yourself once you have checked the decrypted copy.
+There is no `--passphrase` option because anything typed on the command line stays in your shell history.
+
+The original file is never touched or deleted. It won't overwrite an existing file unless you use `--force`.
 
 ## How it works
 
+The passphrase and a random salt go through scrypt to make a 256-bit key. The file is cut into 64 KB chunks and each chunk is encrypted with AES-GCM. The nonce has the chunk number and a flag for the last chunk, so if someone reorders chunks or cuts the end off the file, decryption fails instead of giving you wrong data. The header is authenticated too.
+
+Output goes to a temp file and is renamed only when everything checked out, so a wrong passphrase never leaves a half-written file.
+
+File layout is in [docs/format.md](docs/format.md).
+
+## Things to know
+
+- A weak passphrase is still weak. scrypt only makes guessing slower.
+- File size is not hidden.
+- It doesn't wipe the original file.
+- Nobody has audited this. For anything serious use age or gpg.
+- I tested on Windows with Python 3.12 only. Linux is the target but I haven't run the tests there yet.
+
+## Tests
+
 ```
-file ──► scrypt(passphrase, random salt) ──► 256-bit key
-          │
-          ├─ split into 64 KiB chunks
-          └─ each chunk: AES-256-GCM, unique nonce, header as authenticated data
-```
-
-The nonce of each chunk contains its position and a "this is the last chunk" flag. That is what lets lockbox notice reordered or cut-off files, not only changed bytes. The exact byte layout is in [docs/FORMAT.md](docs/FORMAT.md).
-
-## Limits (please read)
-
-lockbox is a learning project, written to understand file encryption properly. It has not been audited by anyone.
-
-- Anyone who guesses your passphrase can read the file. Use a long one.
-- The file size is visible (original size plus 31 bytes of header and 16 bytes per 64 KiB chunk), and so is the file name you give the output.
-- It does not securely wipe the original file and cannot promise to on modern disks.
-- Keys live in Python memory while the program runs.
-
-More detail in [docs/SECURITY.md](docs/SECURITY.md).
-
-## Develop
-
-```bash
-pip install -e '.[test]'
+pip install -e ".[test]"
 pytest
 ```
-
-The tests cover empty files, chunk-boundary sizes, wrong passphrases, tampering, truncation, reordering and the command-line behavior.
-
-## License
-
-MIT. See [LICENSE](LICENSE).

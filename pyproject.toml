@@ -5,17 +5,10 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "lockbox-cli"
 version = "0.1.0"
-description = "Small command-line tool to encrypt files with a passphrase (AES-256-GCM + scrypt)."
+description = "encrypt files with a passphrase from the command line"
 readme = "README.md"
 requires-python = ">=3.9"
-license = { text = "MIT" }
 dependencies = ["cryptography>=42"]
-keywords = ["encryption", "cli", "privacy", "linux", "aes-gcm", "scrypt"]
-classifiers = [
-    "Environment :: Console",
-    "Operating System :: POSIX :: Linux",
-    "Topic :: Security :: Cryptography",
-]
 
 [project.optional-dependencies]
 test = ["pytest"]
@@ -27,5 +20,4 @@ lockbox = "lockbox.cli:main"
 where = ["src"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
 pythonpath = ["src"]
