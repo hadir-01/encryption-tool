@@ -1,7 +1,3 @@
-"""Command-line interface: `lockbox encrypt|decrypt FILE`."""
-
-from __future__ import annotations
-
 import argparse
 import getpass
 import os
@@ -11,88 +7,66 @@ from pathlib import Path
 from . import __version__
 from .crypto import LockboxError, decrypt_file, encrypt_file
 
-SUFFIX = ".lbx"
-ENV_VAR = "LOCKBOX_PASSPHRASE"
+EXT = ".lbx"
 
 
-def _read_passphrase(args: argparse.Namespace, confirm: bool) -> bytes:
-    """Passphrase sources, in order: file, environment variable, prompt.
-
-    There is deliberately no --passphrase option: command-line arguments are
-    visible to other users through `ps` and end up in shell history.
-    """
+def get_passphrase(args, confirm):
+    # no --passphrase flag on purpose, it would show up in ps and shell history
     if args.passphrase_file:
-        data = Path(args.passphrase_file).read_bytes().rstrip(b"\r\n")
-    elif ENV_VAR in os.environ:
-        data = os.environ[ENV_VAR].encode()
+        pw = Path(args.passphrase_file).read_bytes().rstrip(b"\r\n")
+    elif "LOCKBOX_PASSPHRASE" in os.environ:
+        pw = os.environ["LOCKBOX_PASSPHRASE"].encode()
     else:
         first = getpass.getpass("Passphrase: ")
-        if confirm and getpass.getpass("Repeat passphrase: ") != first:
-            raise LockboxError("passphrases do not match")
-        data = first.encode()
-    if not data:
-        raise LockboxError("passphrase must not be empty")
-    return data
+        if confirm and getpass.getpass("Again: ") != first:
+            raise LockboxError("passphrases don't match")
+        pw = first.encode()
+    if not pw:
+        raise LockboxError("passphrase is empty")
+    return pw
 
 
-def _default_output(action: str, src: Path) -> Path:
+def default_output(action, src):
     if action == "encrypt":
-        return src.with_name(src.name + SUFFIX)
-    if src.suffix == SUFFIX:
+        return src.with_name(src.name + EXT)
+    if src.suffix == EXT:
         return src.with_suffix("")
     return src.with_name(src.name + ".decrypted")
 
 
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        prog="lockbox",
-        description="Encrypt and decrypt files with a passphrase "
-        "(AES-256-GCM, scrypt).",
-    )
-    parser.add_argument("--version", action="version", version=f"lockbox {__version__}")
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="lockbox", description="encrypt files with a passphrase")
+    parser.add_argument("--version", action="version", version="lockbox " + __version__)
     sub = parser.add_subparsers(dest="action", required=True)
-    for name, text in (
-        ("encrypt", "encrypt FILE into FILE.lbx"),
-        ("decrypt", "decrypt FILE.lbx back into FILE"),
-    ):
-        p = sub.add_parser(name, help=text, description=text)
+    for name in ("encrypt", "decrypt"):
+        p = sub.add_parser(name)
         p.add_argument("file", type=Path)
-        p.add_argument("-o", "--output", type=Path, help="output path")
-        p.add_argument(
-            "-f", "--force", action="store_true", help="overwrite the output if it exists"
-        )
-        p.add_argument(
-            "--passphrase-file",
-            metavar="PATH",
-            help=f"read the passphrase from a file (or set {ENV_VAR})",
-        )
-    return parser
+        p.add_argument("-o", "--output", type=Path)
+        p.add_argument("-f", "--force", action="store_true", help="overwrite output if it exists")
+        p.add_argument("--passphrase-file", help="read the passphrase from this file")
+    args = parser.parse_args(argv)
 
-
-def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
-    src: Path = args.file
+    src = args.file
     try:
         if not src.is_file():
             raise LockboxError(f"{src} is not a file")
-        dst = args.output or _default_output(args.action, src)
+        dst = args.output or default_output(args.action, src)
         if dst.resolve() == src.resolve():
-            raise LockboxError("output would overwrite the input file")
-        passphrase = _read_passphrase(args, confirm=args.action == "encrypt")
+            raise LockboxError("output is the same as input")
+        pw = get_passphrase(args, confirm=args.action == "encrypt")
         if args.action == "encrypt":
-            encrypt_file(src, dst, passphrase, args.force)
+            encrypt_file(src, dst, pw, args.force)
         else:
-            decrypt_file(src, dst, passphrase, args.force)
-    except LockboxError as err:
-        print(f"lockbox: error: {err}", file=sys.stderr)
+            decrypt_file(src, dst, pw, args.force)
+    except LockboxError as e:
+        print("lockbox:", e, file=sys.stderr)
         return 1
-    except OSError as err:
-        print(f"lockbox: error: {err.strerror or err}: {err.filename or ''}".rstrip(": "), file=sys.stderr)
+    except OSError as e:
+        print("lockbox:", e, file=sys.stderr)
         return 1
     except KeyboardInterrupt:
-        print("lockbox: interrupted", file=sys.stderr)
         return 130
-    print(f"{args.action}ed {src} -> {dst}")
+    print(f"{src} -> {dst}")
     return 0
 
 
